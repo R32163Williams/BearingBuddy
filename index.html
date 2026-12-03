@@ -547,14 +547,19 @@ const typeFam = p => String(p.bearing_type || "").trim().toLowerCase();
 // Owner's rule (Nov 2026): tapered roller and spherical roller units (e.g. Type E) cross to each other, both ways, when the
 // mounting matches. They stay fits (stocked parts listed first); only the bearing type difference is flagged, in orange.
 const isTypeSwap = (ref, c) => { const a = typeFam(ref), b = typeFam(c); return (/tapered/.test(a) && /spherical/.test(b)) || (/spherical/.test(a) && /tapered/.test(b)); };
+// Stepped-shaft housings (PTI SAF 300 series: straight-bore bearing held by a locknut, different shaft size each side)
+// share their footprint with straight-shaft SAF adapter units, but take a different shaft and bearing. Owner's call
+// (Dec 2026): they only cross to other stepped-shaft housings; same-footprint straight-shaft units go in the red section.
+const isStepped = p => p.shaft_type === "stepped";
 function kindDiffs(ref, c){
   const out = [];
+  if (ref.id !== "__probe" && isStepped(ref) !== isStepped(c)) out.push("shaft");
   const a = typeFam(ref), b = typeFam(c);
   if (a && b && a !== b && !isTypeSwap(ref, c)) out.push("type");
   if (ref.id !== "__probe"){ const x = boltCount(ref), y = boltCount(c); if (x && y && x !== y) out.push("bolts"); }
   return out;
 }
-const kindLabel = d => d.includes("type") && d.includes("bolts") ? "Different bearing type and bolt count" : d.includes("type") ? "Different bearing type" : "Different bolt count";
+const kindLabel = d => d.includes("shaft") ? "Different shaft (stepped-shaft housing)" : d.includes("type") && d.includes("bolts") ? "Different bearing type and bolt count" : d.includes("type") ? "Different bearing type" : "Different bolt count";
 // Locking families: catalogs word the same mechanism differently, so compare by type, not exact text.
 // Part-aware locking family. Spherical roller units: Timken's concentric set screw collar (QA solid-block units) is a
 // set screw collar on the extended inner ring like the other roller brands' locking collars, so it counts as the same type
@@ -570,6 +575,7 @@ function lockFam(x){
   if (/clamp/.test(t)) return "clamping rings";
   if (/v-?lock/.test(t)) return "V-lock";
   if (/grip tight|thin wall adapter/.test(t)) return "Grip Tight adapter";
+  if (/stepped shaft/.test(t)) return "stepped-shaft locknut";
   if (/adapter|locknut/.test(t)) return "tapered adapter";
   if (/eccentric/.test(t)) return "eccentric collar";
   if (/concentric/.test(t)) return "concentric collar";
@@ -634,6 +640,7 @@ function crossFor(ref){
   for (const c of pool().filter(c => mountOf(c) === mountOf(ref))){
     if (c.id === ref.id) continue;
     const r = compare(ref, c), st = status(r);
+    if (isStepped(ref) !== isStepped(c)) { if (status(r, true) === "fit") wrongKind.push({c, r}); continue; }
     if (st === "fit") (kindDiffs(ref, c).length ? wrongKind : matches).push({c, r});
     else if (st === "maybe") maybe.push({c, r});
     else if (r.boreOk && r.pilotOk !== false && ((r.heightOk && r.gap <= NEAR_J) || (r.boltOk && Math.abs(r.dH) <= NEAR_H))) near.push({c, r});
@@ -641,7 +648,8 @@ function crossFor(ref){
   matches.sort((a,b)=> (isStockFlange(b.c) - isStockFlange(a.c)) || a.c.brand.localeCompare(b.c.brand) || a.c.part_number.localeCompare(b.c.part_number));
   near.sort((a,b)=> Math.abs(a.r.dH)-Math.abs(b.r.dH));
   maybe.sort((a,b)=> a.c.brand.localeCompare(b.c.brand) || a.c.part_number.localeCompare(b.c.part_number));
-  wrongKind.sort((a,b)=> (isStockFlange(b.c) - isStockFlange(a.c)) || a.c.brand.localeCompare(b.c.brand) || a.c.part_number.localeCompare(b.c.part_number));
+  const safF = c => isStepped(ref) && /SAF/i.test(c.part_number) ? 1 : 0;
+  wrongKind.sort((a,b)=> (safF(b.c) - safF(a.c)) || ((b.c.bearing_type === ref.bearing_type) - (a.c.bearing_type === ref.bearing_type)) || (isStockFlange(b.c) - isStockFlange(a.c)) || a.c.brand.localeCompare(b.c.brand) || a.c.part_number.localeCompare(b.c.part_number));
   return {matches, near, maybe, wrongKind};
 }
 
@@ -895,7 +903,7 @@ function materialBlock(p){
 
 /* ---------- views ---------- */
 function refCard(p){
-  const missing = [!(kn(p.bore_in) && p.bore_in > 0) && "shaft size", !isFlange(p) && !kn(p.height_in) && "base to center", isPiloted(p) && !kn(p.pilot_dia_in) && "pilot diameter", !kn(p.bolt_min_in) && (isPiloted(p) || is3Bolt(p) ? "bolt circle" : "bolt spacing")].filter(Boolean);
+  const missing = [!isStepped(p) && !(kn(p.bore_in) && p.bore_in > 0) && "shaft size", !isFlange(p) && !kn(p.height_in) && "base to center", isPiloted(p) && !kn(p.pilot_dia_in) && "pilot diameter", !kn(p.bolt_min_in) && (isPiloted(p) || is3Bolt(p) ? "bolt circle" : "bolt spacing")].filter(Boolean);
   const boreSub = !(kn(p.bore_in) && p.bore_in > 0) ? "" : units==="mm" ? frac(p.bore_in)||p.bore_in.toFixed(4)+"″" : (p.bore_in*MM).toFixed(2)+" mm";
   const q = ($("#pnInput").value || "").trim(), nq = x => String(x || "").toUpperCase().replace(/[\s-]/g,"");
   const via = Array.isArray(p.interchanges) && nq(q) !== nq(p.part_number) ? p.interchanges.find(i => nq(i.part_number) === nq(q) || (i.alt && nq(i.alt) === nq(q))) : null;
@@ -906,7 +914,7 @@ function refCard(p){
   ${isFlange(p) ? (kn(p.bolt_min_in) ? flangeView(p, p, {boltOk:true}, true) : "") : hasDims(p) && kn(p.bore_in) ? drawing(p) : ""}
   ${missing.length ? `<div class="banner">Not on file yet: <strong>${esc(missing.join(", "))}</strong>. ${Array.isArray(p.interchanges) && p.interchanges.some(i => !i.by) ? `The matches shown come from ${esc(p.brand)}'s published interchange list.` : `Matches use the sizes that are known, so some results are marked "Might fit". Add the missing sizes on the Catalog tab to firm them up.`}</div>` : ""}
   <div class="spec">
-    <div><span class="label">Bore</span><b>${esc(fmtBore(p.bore_in))}</b><em>${esc(boreSub)}</em></div>
+    ${isStepped(p) ? `<div><span class="label">Shaft (stepped) d1 / d2</span><b style="font-size:14px">${esc(fmtBore(p.shaft_d1_in))} / ${esc(fmtBore(p.shaft_d2_in))}</b><em>Stepped-shaft housing</em></div>` : `<div><span class="label">Bore</span><b>${esc(fmtBore(p.bore_in))}</b><em>${esc(boreSub)}</em></div>`}
     <div><span class="label">Mounting</span><b style="font-size:14px">${esc(mountOf(p))}</b></div>
     ${is3Bolt(p) ? `<div><span class="label">Bolt circle</span><b>${esc(fmt(p.bolt_min_in))}</b><em>${esc(sub(p.bolt_min_in))}</em></div>
     <div><span class="label">Bolt to bolt (any two holes)</span><b>${esc(kn(p.bolt_min_in) ? fmt(p.bolt_min_in * SIN60) : "—")}</b><em>${esc(kn(p.bolt_min_in) ? sub(p.bolt_min_in * SIN60) : "")}</em></div>
@@ -1012,6 +1020,7 @@ function matchTable(ref, rows, mode, exact){
     const who = k => !kn(c[k]) || (k === "bore_in" && !(c[k] > 0)) ? "this part" : (probe ? "your mount" : "the part you're replacing");
     const items = [];
     if (probe && !(R.bore_in > 0)) items.push(li("info", "Shaft size", kn(c.bore_in) && c.bore_in > 0 ? fmtBore(c.bore_in) : "Not on file"));
+    else if (isStepped(R) || isStepped(c)) items.push(li("info", "Shaft", isStepped(c) ? `Stepped ${fmtBore(c.shaft_d1_in)} / ${fmtBore(c.shaft_d2_in)}` : kn(c.bore_in) && c.bore_in > 0 ? fmtBore(c.bore_in) : "Not on file"));
     else if (r.boreOk === null) items.push(li("unk", "Shaft size unknown", notOnFile(who("bore_in"))));
     else items.push(li(r.boreOk ? "ok" : "bad", r.boreOk ? "Same shaft size" : "Different shaft size", fmtBore(c.bore_in)));
     if (r.flange) { /* base to center does not apply to flanges */ }
@@ -1040,6 +1049,7 @@ function matchTable(ref, rows, mode, exact){
     if (!probe){
       const x = boltCount(R), y = boltCount(c), what = r.piloted || r.flange ? "bolt holes" : "bolt base";
       const nm = n => r.piloted || r.flange ? `${n} bolt holes` : `${n}-bolt base`;
+      if (isStepped(R) !== isStepped(c)) items.push(li("bad", "Different shaft arrangement", isStepped(c) ? `Stepped-shaft housing: straight-bore bearing held by a locknut, shaft ${fmtBore(c.shaft_d1_in)} / ${fmtBore(c.shaft_d2_in)}. The part you're replacing mounts on a straight shaft. Same footprint, different shaft and bearing.` : `This part mounts on a straight shaft. The part you're replacing is a stepped-shaft housing (shaft ${fmtBore(R.shaft_d1_in)} / ${fmtBore(R.shaft_d2_in)}). Same footprint, different shaft and bearing.`));
       if (x && y && x !== y) items.push(li("bad", `Different bolt count: ${nm(y)}`, `The part you're replacing has ${r.piloted || r.flange ? x + " bolt holes" : "a " + x + "-bolt base"}. Not a direct replacement.`));
       else if (x && y) items.push(li("ok", `Same ${nm(y)}`, ""));
       else if (y || x) items.push(li("unk", `Bolt count can't be compared`, `${y ? "This part: " + nm(y) : "This part: not on file"}. ${x ? "The part you're replacing: " + nm(x) : "Not on file for the part you're replacing"}.`));
@@ -1096,19 +1106,33 @@ function nearWhy(r){
   return out.join(" ");
 }
 let brandPick = {pn: null, id: null};
+// Lookup tables for part-number search, rebuilt only when the catalog changes (was a full scan per lookup).
+let findIx = {src: null};
+function buildFindIx(){
+  const exact = new Map(), loose = new Map(), inter = new Map();
+  const add = (m, k, p) => { if (!k) return; let a = m.get(k); if (!a) m.set(k, a = new Set()); a.add(p); };
+  for (const p of parts){
+    // A record can hold several of the maker's part numbers (fixed/expansion pair, seal options): index all of them.
+    for (const x of [p.part_number, ...(Array.isArray(p.variants) ? p.variants.map(v => v.part_number) : [])]){
+      const u = String(x || "").toUpperCase();
+      add(exact, u.replace(/\s+/g,""), p); add(loose, u.replace(/[\s-]/g,""), p);
+    }
+    if (Array.isArray(p.interchanges)) for (const i of p.interchanges){
+      const n = x => String(x || "").toUpperCase().replace(/[\s-]/g,"");
+      add(inter, n(i.part_number), p); if (i.alt) add(inter, n(i.alt), p);
+    }
+  }
+  findIx = {src: parts, exact, loose, inter};
+}
 function findAll(q){
   const k = q.trim().toUpperCase().replace(/\s+/g,"");
   if (!k) return [];
   // A record can hold several of the maker's part numbers (fixed/expansion pair, seal options): search all of them.
-  const names = p => [p.part_number, ...(Array.isArray(p.variants) ? p.variants.map(v => v.part_number) : [])].map(x => String(x || "").toUpperCase());
-  let hits = parts.filter(p => names(p).some(x => x.replace(/\s+/g,"") === k));
-  if (!hits.length) hits = parts.filter(p => names(p).some(x => x.replace(/[\s-]/g,"") === k.replace(/-/g,"")));
-  if (!hits.length){
-    // Part numbers a manufacturer lists as its own interchange (e.g. Timken's Type E table lists Dodge, Sealmaster, Browning...)
-    const n = x => String(x || "").toUpperCase().replace(/[\s-]/g,"");
-    const kk = n(k);
-    hits = parts.filter(p => Array.isArray(p.interchanges) && p.interchanges.some(i => n(i.part_number) === kk || (i.alt && n(i.alt) === kk)));
-  }
+  if (findIx.src !== parts) buildFindIx();
+  let hits = [...(findIx.exact.get(k) || [])];
+  if (!hits.length) hits = [...(findIx.loose.get(k.replace(/-/g,"")) || [])];
+  // Part numbers a manufacturer lists as its own interchange (e.g. Timken's Type E table lists Dodge, Sealmaster, Browning...)
+  if (!hits.length) hits = [...(findIx.inter.get(k.replace(/-/g,"")) || [])];
   // Best-documented first: verified, then has bearing type, then most sizes on file.
   const score = p => (isVerified(p) ? 100 : 0) + (p.bearing_type ? 10 : 0) + ["bore_in","height_in","bolt_min_in","bearing_width_in","housing_width_in"].filter(f => kn(p[f])).length;
   return hits.sort((a,b) => score(b) - score(a) || a.brand.localeCompare(b.brand));
@@ -1123,6 +1147,14 @@ function brandChooser(q, p){
   if (all.length < 2) return "";
   return `<div class="askbox" style="border-color:var(--line)"><div><strong>${esc(p.part_number)} is made by ${all.length} brands.</strong> Which one do you have?</div>
     <div class="yn">${all.map(x => `<button class="ynbtn" data-brandid="${esc(x.id)}" aria-pressed="${x.id === p.id}">${esc(x.brand)}${isVerified(x) ? "" : " (unverified)"}</button>`).join("")}</div></div>`;
+}
+// Summary line above the results: list every part when there are 4 or fewer; above that, give the count and name only
+// the stocked ones (owner's request, Nov 2026). Every part is still shown as a card below.
+function verdictList(p, list){
+  const nm = ({c}) => `${esc(c.brand)} ${esc(c.part_number)}${isTypeSwap(p, c) ? " (" + esc(String(c.bearing_type || "").toLowerCase()) + ")" : ""}`;
+  if (list.length <= 4) return `✓ Direct replacement${list.length===1?"":"s"}, same locking: ${list.map(nm).join(", ")}`;
+  const st = list.filter(({c}) => isStockFlange(c));
+  return `✓ ${list.length} direct replacements, same locking. ` + (st.length ? `Stocked: ${st.map(nm).join(", ")}` : `None stocked. All ${list.length} are listed below.`);
 }
 function runCross(){
   const q = $("#pnInput").value;
@@ -1168,13 +1200,13 @@ function runCross(){
   const lockBlocks = (diffL.length ? `<details open><summary>Fits, but with a different locking type <span class="pill warn">${diffL.length}</span></summary><div style="display:grid;gap:12px;margin-top:10px"><p class="note" style="margin:0">Same mounting sizes. The bearing locks to the shaft a different way, so check that suits the application.</p>${matchTable(p, diffL, "match")}</div></details>` : "")
     + (unkL.length ? `<details ${sameL.length || diffL.length ? "" : "open"}><summary>Fits, locking not on file ${lf ? "for these parts" : "for " + esc(p.part_number)} <span class="pill warn">${unkL.length}</span></summary><div style="display:grid;gap:12px;margin-top:10px">${matchTable(p, unkL, "match")}</div></details>` : "");
   $("#resBody").innerHTML = pubHtml + (pub.length && !matches.length ? "" : matches.length
-    ? (sameL.length ? `<div class="verdictbig fit">✓ Direct replacement${sameL.length===1?"":"s"}, same locking: ${sameL.map(({c}) => `${esc(c.brand)} ${esc(c.part_number)}${isTypeSwap(p, c) ? " (" + esc(String(c.bearing_type || "").toLowerCase()) + ")" : ""}`).join(", ")}</div>` + matchTable(p, sameL, "match", true)
+    ? (sameL.length ? `<div class="verdictbig fit">${verdictList(p, sameL)}</div>` + matchTable(p, sameL, "match", true)
        : `<div class="verdictbig nofit">No fit with the same locking type${lf ? ` (${esc(lf)})` : ""}. The parts below fit the mounting.</div>`) + lockBlocks
     : `<div class="verdictbig nofit">✗ No confirmed replacements found</div><p class="note" style="margin:0">A direct replacement needs the same bearing type, the same bolt count, the same shaft size, the same base to center, and bolt holes that line up.${wrongKind.length ? " Some parts below have the same sizes but are a different kind of bearing. They are not replacements." : ""}${maybe.length ? " The parts below match on every size that's known, but some sizes aren't on file." : ""}${!kn(p.height_in) && !kn(p.bolt_min_in) ? " Base to center and bolt spacing aren't on file for this part, so it can't be matched by size yet." : ""}</p>`);
   if (wrongKind.length){
-    const nT = wrongKind.filter(({c}) => kindDiffs(p, c).includes("type")).length, nB = wrongKind.filter(({c}) => kindDiffs(p, c).includes("bolts")).length;
-    const why = [nT && `a different bearing type than ${esc(p.part_number)} (${esc(p.bearing_type)})`, nB && `a different number of mounting bolts`].filter(Boolean).join(", or ");
-    $("#resBody").insertAdjacentHTML("beforeend", `<details class="kindwarn"><summary>⚠ Same sizes, but NOT the same bearing <span class="pill bad">${wrongKind.length}</span></summary><div style="display:grid;gap:12px;margin-top:10px"><div class="kindbar">These bolt up with the same shaft size and height, but each one has ${why}. They are not a direct replacement. Don't quote them as an interchange.</div>${matchTable(p, wrongKind, "kind")}</div></details>`);
+    const nT = wrongKind.filter(({c}) => kindDiffs(p, c).includes("type")).length, nB = wrongKind.filter(({c}) => kindDiffs(p, c).includes("bolts")).length, nS = wrongKind.filter(({c}) => kindDiffs(p, c).includes("shaft")).length;
+    const why = [nS && (isStepped(p) ? `a straight shaft, while ${esc(p.part_number)} is a stepped-shaft housing` : `a stepped shaft (straight-bore bearing and locknut), while ${esc(p.part_number)} mounts on a straight shaft`), nT && `a different bearing type than ${esc(p.part_number)} (${esc(p.bearing_type)})`, nB && `a different number of mounting bolts`].filter(Boolean).join(", or ");
+    $("#resBody").insertAdjacentHTML("beforeend", `<details class="kindwarn"><summary>⚠ Same sizes, but NOT the same bearing <span class="pill bad">${wrongKind.length}</span></summary><div style="display:grid;gap:12px;margin-top:10px"><div class="kindbar">These bolt up ${nS ? "with the same base to center and bolt holes" : "with the same shaft size and height"}, but each one has ${why}. They are not a direct replacement. Don't quote them as an interchange.</div>${matchTable(p, wrongKind, "kind")}</div></details>`);
   }
   if (maybe.length) $("#resBody").insertAdjacentHTML("beforeend", `<details ${matches.length ? "" : "open"}><summary>Might fit. Some sizes not on file <span class="pill warn">${maybe.length}</span></summary><div style="display:grid;gap:12px;margin-top:10px">${matchTable(p, maybe, "maybe")}</div></details>`);
   if (total) buddyPop("x|" + p.id, 250);
@@ -1468,6 +1500,27 @@ function applyWriteState(){
   $("#addWrap").hidden = !canWrite; $("#csvGo").closest("details").hidden = !canWrite; $("#roNote").hidden = canWrite; renderCatalog();
 }
 
+/* ---------- saved copy (this browser only) ---------- */
+// A speed-up cache: the last catalog this browser loaded, kept in IndexedDB so the next visit can show results
+// immediately. It is always replaced by the live catalog a moment later. Any storage failure just skips the cache.
+const CACHE_DB = "bearing-buddy", CACHE_STORE = "cache";
+function cacheOpen(){
+  return new Promise((res) => { try {
+    const r = indexedDB.open(CACHE_DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(CACHE_STORE);
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null);
+  } catch(e){ res(null); } });
+}
+async function cacheGet(){
+  const d = await cacheOpen(); if (!d) return null;
+  return new Promise(res => { try { const q = d.transaction(CACHE_STORE).objectStore(CACHE_STORE).get("catalog"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch(e){ res(null); } });
+}
+let cacheT = 0;
+function cachePut(list){
+  clearTimeout(cacheT);
+  cacheT = setTimeout(async () => { const d = await cacheOpen(); if (!d) return;
+    try { d.transaction(CACHE_STORE, "readwrite").objectStore(CACHE_STORE).put({saved: Date.now(), parts: list}, "catalog"); } catch(e){} }, 3000);
+}
 /* ---------- data ---------- */
 (async () => {
   if (!window.claude?.use){
@@ -1500,6 +1553,9 @@ function applyWriteState(){
   // The catalog is read in slices by part number (each subscription returns at most 1000 parts).
   const CUTS = ["", "C", "D", "F", "M", "N", "P", "P2B-S", "PB", "PK", "Q", "R", "S", "SD", "SF", "SH", "SP", "SR", "SRE", "SU", "T", "U", "UCF", "UCFL", "UCP", "UCPX", "UK", "V", "VF", "\uf8ff"];
   const SLICES = CUTS.slice(0, -1).map((lo, i) => [lo, CUTS[i + 1]]);
+  let live = false;
+  // Show the copy saved on this computer right away (if any) while the live catalog loads; the live copy replaces it.
+  cacheGet().then(c => { if (!live && c && Array.isArray(c.parts) && c.parts.length){ parts = c.parts; onParts(); } });
   const sliceDocs = SLICES.map(() => null);
   const onSlice = (i, snap) => {
     sliceDocs[i] = snap.docs;
@@ -1507,7 +1563,7 @@ function applyWriteState(){
     const seen = new Set();
     clearTimeout(window.__sliceT); window.__sliceT = setTimeout(() => {
     parts = sliceDocs.flat().filter(d => !seen.has(d.id) && seen.add(d.id)).map(d => ({id:d.id, ...d.data()})).filter(p => p.part_number).map(p => ({...p, brand: p.brand || "Unknown brand"}));
-    onParts();
+    live = true; onParts(); cachePut(parts);
     }, 150);
   };
   SLICES.forEach(([lo, hi], i) => db.collection("bearings").where("part_number", ">=", lo).where("part_number", "<", hi).limit(1000)
@@ -1542,6 +1598,29 @@ function setDimMount(m){
     : m === "2-bolt flange" ? "From the middle of one bolt hole to the middle of the other."
     : m === "3-bolt flange" ? "From the middle of any bolt hole to the middle of another. The app works out the bolt circle." : "From the middle of one mounting bolt to the middle of the other.";
   $("#dimBody").innerHTML = ""; $("#dimNearWrap").hidden = true;
+  $("#dType").closest(".field").after($("#dGo"));
+}
+$("#dMountBtns").addEventListener("click", e => { const b = e.target.closest("[data-mount]"); if (b) setDimMount(b.dataset.mount); });
+// Start every visit blank: clear anything the browser restored into the search boxes.
+function clearSearch(){
+  for (const id of ["pnInput","dBore","dH","dP","dJ"]) { const el = $("#" + id); if (el) el.value = ""; }
+  const t = $("#dType"); if (t) t.value = "";
+  setDimMount("");
+  dimSearchId++; buddyKey = "";
+  if (loaded) runCross();
+}
+clearSearch();
+$("#newSearch").addEventListener("click", () => {
+  brandPick = {pn: null, id: null}; matState = {id: null, need: null};
+  clearSearch();
+  $("#dimBody").innerHTML = ""; $("#dimNearWrap").hidden = true;
+  if (activeTab === "cat") showTab("part");
+  window.scrollTo({top:0, behavior:"smooth"});
+  const f = activeTab === "dim" ? null : $("#pnInput"); if (f) f.focus();
+});
+window.addEventListener("pageshow", e => { if (e.persisted) clearSearch(); });
+</script>
+dy").innerHTML = ""; $("#dimNearWrap").hidden = true;
   $("#dType").closest(".field").after($("#dGo"));
 }
 $("#dMountBtns").addEventListener("click", e => { const b = e.target.closest("[data-mount]"); if (b) setDimMount(b.dataset.mount); });
