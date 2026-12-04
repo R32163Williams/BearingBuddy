@@ -619,6 +619,9 @@ let verifiedOnly = false;
 const pool = () => verifiedOnly ? parts.filter(isVerified) : parts;
 // Parts on IPCD's stock list (stocked:true, stock_pn = IPCD's own number): tagged and listed first.
 const isStockFlange = p => p.stocked === true;
+// A part IPCD stocks under a fuller number (seal or expansion suffix, e.g. QAAP18A307SO / QAAP18A307SEO) is shown by that stock number.
+// Only for records flagged show_stock_pn (other stock_pn values are IPCD's internal numbers and stay out of the title).
+const shownPn = c => c.stocked === true && c.show_stock_pn === true && c.stock_pn ? c.stock_pn : c.part_number;
 const isUcflSmall = p => /^FYH$/i.test(p.brand || "") && /^UCFL20[1-3]/i.test(p.part_number || "");
 // FYH UCFL201-203: the standard and E-type housings look alike but the bolt spacing differs (90 mm vs 76.2 mm).
 const ucflNote = (p, compact) => !isUcflSmall(p) ? "" : compact
@@ -908,7 +911,7 @@ function refCard(p){
   const q = ($("#pnInput").value || "").trim(), nq = x => String(x || "").toUpperCase().replace(/[\s-]/g,"");
   const via = Array.isArray(p.interchanges) && nq(q) !== nq(p.part_number) ? p.interchanges.find(i => nq(i.part_number) === nq(q) || (i.alt && nq(i.alt) === nq(q))) : null;
   const hitV = Array.isArray(p.variants) ? p.variants.find(v => nq(v.part_number) === nq(q)) : null;
-  return `${ucflNote(p)}${hitV ? `<div class="banner" style="border-color:var(--ok)"><strong>${esc(hitV.part_number)}</strong> is listed with <strong>${esc(p.part_number)}</strong>${hitV.role ? " as its " + esc(hitV.role.toLowerCase()) + " version" : ""}${hitV.note ? " (" + esc(hitV.note) + ")" : ""}. Same mounting dimensions.</div>` : ""}${via ? `<div class="banner" style="border-color:var(--ok)"><strong>${esc(via.brand)} ${esc(via.part_number)}</strong> isn't in the catalog by itself, but ${esc(via.by || p.brand)} lists it as interchangeable with <strong>${esc(p.part_number)}</strong>. Showing that part.</div>` : ""}${decodeBlock(p.part_number, p.brand)}
+  return `${ucflNote(p)}${hitV ? `<div class="banner" style="border-color:var(--ok)"><strong>${esc(hitV.part_number)}</strong> is listed with <strong>${esc(p.part_number)}</strong>${hitV.role ? " as its " + esc(hitV.role.toLowerCase()) + " version" : ""}${hitV.note ? " (" + esc(hitV.note) + ")" : ""}. Same mounting dimensions.</div>` : ""}${via ? `<div class="banner" style="border-color:var(--ok)"><strong>${esc(via.brand)} ${esc(via.part_number)}</strong> isn't in the catalog by itself, but ${esc(via.by || p.brand)} lists it as interchangeable with <strong>${esc(p.part_number)}</strong>. Showing that part.</div>` : ""}${shownPn(p) !== p.part_number ? `<div class="refhead"><span class="pn">${esc(shownPn(p))}</span></div><p class="note" style="margin:0">Catalog no. ${esc(p.part_number)}</p>` : ""}${decodeBlock(p.part_number, p.brand)}
   ${p.stocked === true ? `<div>${stockBadge(p)}</div>` : ""}
   ${variantBlock(p)}
   ${isFlange(p) ? (kn(p.bolt_min_in) ? flangeView(p, p, {boltOk:true}, true) : "") : hasDims(p) && kn(p.bore_in) ? drawing(p) : ""}
@@ -1075,7 +1078,7 @@ function matchTable(ref, rows, mode, exact){
     const wrong = kd.length > 0;
     const cls = (fits && !wrong ? "fit" : st === "no" || wrong ? "nofit" : "maybe") + (wrong ? " kind" : "") + (exact && fits && !wrong ? " exact" : "");
     return `<article class="mcard ${cls}">
-      <div class="mhead"><div style="min-width:0"><div class="pn">${esc(c.part_number)}</div><div class="sub">${esc(c.brand)}${c.series ? " · " + esc(c.series) : ""}</div>${isTypeSwap(R, c) ? `<span class="swaptag">${esc(c.bearing_type)} in place of ${esc(String(R.bearing_type || "").toLowerCase())}</span>` : ""}${variantBlock(c, true)}<div style="margin-top:4px">${stockBadge(c)}${srcBadge(c)}${ucflNote(c, true)}</div></div>
+      <div class="mhead"><div style="min-width:0"><div class="pn">${esc(shownPn(c))}</div><div class="sub">${shownPn(c) !== c.part_number ? "Catalog no. " + esc(c.part_number) + " · " : ""}${esc(c.brand)}${c.series ? " · " + esc(c.series) : ""}</div>${isTypeSwap(R, c) ? `<span class="swaptag">${esc(c.bearing_type)} in place of ${esc(String(R.bearing_type || "").toLowerCase())}</span>` : ""}${variantBlock(c, true)}<div style="margin-top:4px">${stockBadge(c)}${srcBadge(c)}${ucflNote(c, true)}</div></div>
         <span class="verdict">${wrong ? "✗ " + kindLabel(kd) : fits ? "✓ Fits" : st === "no" ? "✗ Won't fit as-is" : "? Might fit"}</span></div>
       ${wrong ? `<div class="kindbar">⚠ ${esc(kindLabel(kd))}${fits ? ". The sizes line up, but this is <strong>not the same bearing</strong>." : "."}</div>` : ""}
       ${r.flange ? flangeView(R, c, r) : sideView(R, c, r)}
@@ -1091,7 +1094,7 @@ function matchTableOld(ref, rows, mode){
   return `${slotLegend(ref.id === "__probe" ? "Your bolt holes" : ref.part_number + " slots")}<div class="tablewrap"><table>
     <thead><tr><th>Part</th><th>Bore</th><th class="num">Base to center</th><th class="num">Bolt centers</th><th>Slots, top view</th><th>${mode==="near"?"Why not":"Common spacing"}</th></tr></thead>
     <tbody>${rows.map(({c,r}) => `<tr>
-      <td><div class="pn">${esc(c.part_number)}</div><div class="sub">${esc(c.brand)}${c.series ? " · "+esc(c.series):""}</div></td>
+      <td><div class="pn">${esc(shownPn(c))}</div><div class="sub">${shownPn(c) !== c.part_number ? "Catalog no. " + esc(c.part_number) + " · " : ""}${esc(c.brand)}${c.series ? " · "+esc(c.series):""}</div></td>
       <td class="num">${esc(fmtBore(c.bore_in))}</td>
       <td class="num">${esc(fmt(c.height_in))}<div class="sub">${Math.abs(r.dH) < 0.0005 ? "exact" : (r.dH>0?"+":"−")+esc(fmt(Math.abs(r.dH)))}</div></td>
       <td class="num">${esc(boltRangeText(c))}</td>
@@ -1151,7 +1154,7 @@ function brandChooser(q, p){
 // Summary line above the results: list every part when there are 4 or fewer; above that, give the count and name only
 // the stocked ones (owner's request, Nov 2026). Every part is still shown as a card below.
 function verdictList(p, list){
-  const nm = ({c}) => `${esc(c.brand)} ${esc(c.part_number)}${isTypeSwap(p, c) ? " (" + esc(String(c.bearing_type || "").toLowerCase()) + ")" : ""}`;
+  const nm = ({c}) => `${esc(c.brand)} ${esc(shownPn(c))}${isTypeSwap(p, c) ? " (" + esc(String(c.bearing_type || "").toLowerCase()) + ")" : ""}`;
   if (list.length <= 4) return `✓ Direct replacement${list.length===1?"":"s"}, same locking: ${list.map(nm).join(", ")}`;
   const st = list.filter(({c}) => isStockFlange(c));
   return `✓ ${list.length} direct replacements, same locking. ` + (st.length ? `Stocked: ${st.map(nm).join(", ")}` : `None stocked. All ${list.length} are listed below.`);
@@ -1188,7 +1191,7 @@ function runCross(){
       <ul class="checks">${L.map(icLi).join("")}</ul></details>`; }).join("");
   // A part with only its shaft size on file can't be matched by fit; don't list every same-bore block as "might fit".
   if (!kn(p.height_in) && !kn(p.bolt_min_in)) { maybe = []; near = []; wrongKind = []; }
-  $("#resTitle").textContent = `Interchanges for ${p.part_number}`;
+  $("#resTitle").textContent = `Interchanges for ${shownPn(p)}`;
   const total = matches.length + pub.length;
   $("#resCount").textContent = `${total} match${total===1?"":"es"}`;
   $("#resCount").className = "pill " + (total ? "ok" : "muted");
@@ -1281,7 +1284,17 @@ function renderCatalog(){
     </tr>`).join("")}</tbody></table></div>${rows.length > 300 ? `<p class="note">Showing 300 of ${rows.length} parts. Type in the filter to narrow the list.</p>` : ""}`
     : `<div class="empty">${parts.length ? "No parts match that filter." : "The catalog is empty. Add a part above or paste a CSV to get started."}</div>`;
 }
+// Series-level seal suffixes (Timken solid-block nomenclature, catalog 10785 p. 60): a record with seal_letters
+// gets its full order numbers built here, fixed = base + seal letter, expansion = base + "E" + seal letter.
+function expandSealVariants(){
+  for (const p of parts){
+    if (!p.seal_letters || Array.isArray(p.variants) && p.variants.length) continue;
+    const L = String(p.seal_letters).split("");
+    p.variants = L.map(x => ({part_number: p.part_number + x, role: "Fixed"})).concat(L.map(x => ({part_number: p.part_number + "E" + x, role: "Expansion"})));
+  }
+}
 function renderAll(){
+  expandSealVariants();
   document.querySelectorAll(".unitL").forEach(e => e.textContent = unitLabel());
   if ($("#tolText")) $("#tolText").textContent = units==="mm" ? `±${(TOL_H*MM).toFixed(2)} mm` : `±${TOL_H.toFixed(3)}″`;
   pnIndex = parts.map(p => ({pn: p.part_number, sub: p.brand}))
