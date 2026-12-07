@@ -1564,7 +1564,7 @@ function cachePut(list){
     renderGuides(); if (loaded) runCross();
   }, () => {});
   // The catalog is read in slices by part number (each subscription returns at most 1000 parts).
-  const CUTS = ["", "C", "D", "F", "M", "N", "P", "P2B-S", "PB", "PK", "Q", "R", "S", "SD", "SF", "SH", "SP", "SR", "SRE", "SU", "T", "U", "UCF", "UCFL", "UCP", "UCPX", "UK", "V", "VF", "\uf8ff"];
+  const CUTS = ["", "C", "D", "F", "F4B", "FC", "G", "M", "N", "P", "P2B-S", "PB", "PK", "Q", "R", "S", "SD", "SF", "SH", "SP", "SR", "SRE", "SU", "T", "U", "UCF", "UCFL", "UCP", "UCPX", "UK", "V", "VF", "\uf8ff"];
   const SLICES = CUTS.slice(0, -1).map((lo, i) => [lo, CUTS[i + 1]]);
   let live = false;
   // Show the copy saved on this computer right away (if any) while the live catalog loads; the live copy replaces it.
@@ -1576,11 +1576,29 @@ function cachePut(list){
     const seen = new Set();
     clearTimeout(window.__sliceT); window.__sliceT = setTimeout(() => {
     parts = sliceDocs.flat().filter(d => !seen.has(d.id) && seen.add(d.id)).map(d => ({id:d.id, ...d.data()})).filter(p => p.part_number).map(p => ({...p, brand: p.brand || "Unknown brand"}));
-    live = true; onParts(); cachePut(parts);
+    live = true; onParts(); cachePut(parts); runPendingImport();
     }, 150);
   };
   SLICES.forEach(([lo, hi], i) => db.collection("bearings").where("part_number", ">=", lo).where("part_number", "<", hi).limit(1000)
     .onSnapshot(snap => onSlice(i, snap), err => { $("#loadState").hidden=false; $("#loadState").textContent = "The catalog couldn't load. Reload the page to try again."; }));
+  // One-time catalog loads: a pending_import.json published next to the page lists parts to add. Any part not yet
+  // in the catalog is written once (by an editor); parts already there are left alone, so this is safe to repeat.
+  let importRan = false;
+  async function runPendingImport(){
+    if (importRan || !canWrite) return; importRan = true;
+    let data; try { const r = await fetch("pending_import.json", {cache: "no-cache"}); if (!r.ok) return; data = await r.json(); } catch(e){ return; }
+    const have = new Set(parts.map(p => p.id));
+    const todo = Object.entries(data.docs || {}).filter(([id]) => !have.has(id));
+    if (!todo.length) return;
+    let done = 0, fail = 0, i = 0;
+    const note = () => toast(`Adding ${data.label || "parts"}: ${done} of ${todo.length}${fail ? `, ${fail} failed` : ""}`);
+    note();
+    const worker = async () => { while (i < todo.length){ const [id, d] = todo[i++];
+      for (let t = 0; t < 3; t++){ try { await db.collection("bearings").doc(id).set(d); done++; break; } catch(e){ if (t === 2) fail++; else await new Promise(r => setTimeout(r, 1500 * (t + 1))); } }
+      if ((done + fail) % 50 === 0) note(); } };
+    await Promise.all([worker(), worker(), worker()]);
+    note();
+  }
   function onParts(){
     if (!loaded){
       loaded = true; $("#loadState").hidden = true; showTab(activeTab);
@@ -1611,29 +1629,6 @@ function setDimMount(m){
     : m === "2-bolt flange" ? "From the middle of one bolt hole to the middle of the other."
     : m === "3-bolt flange" ? "From the middle of any bolt hole to the middle of another. The app works out the bolt circle." : "From the middle of one mounting bolt to the middle of the other.";
   $("#dimBody").innerHTML = ""; $("#dimNearWrap").hidden = true;
-  $("#dType").closest(".field").after($("#dGo"));
-}
-$("#dMountBtns").addEventListener("click", e => { const b = e.target.closest("[data-mount]"); if (b) setDimMount(b.dataset.mount); });
-// Start every visit blank: clear anything the browser restored into the search boxes.
-function clearSearch(){
-  for (const id of ["pnInput","dBore","dH","dP","dJ"]) { const el = $("#" + id); if (el) el.value = ""; }
-  const t = $("#dType"); if (t) t.value = "";
-  setDimMount("");
-  dimSearchId++; buddyKey = "";
-  if (loaded) runCross();
-}
-clearSearch();
-$("#newSearch").addEventListener("click", () => {
-  brandPick = {pn: null, id: null}; matState = {id: null, need: null};
-  clearSearch();
-  $("#dimBody").innerHTML = ""; $("#dimNearWrap").hidden = true;
-  if (activeTab === "cat") showTab("part");
-  window.scrollTo({top:0, behavior:"smooth"});
-  const f = activeTab === "dim" ? null : $("#pnInput"); if (f) f.focus();
-});
-window.addEventListener("pageshow", e => { if (e.persisted) clearSearch(); });
-</script>
-dy").innerHTML = ""; $("#dimNearWrap").hidden = true;
   $("#dType").closest(".field").after($("#dGo"));
 }
 $("#dMountBtns").addEventListener("click", e => { const b = e.target.closest("[data-mount]"); if (b) setDimMount(b.dataset.mount); });
