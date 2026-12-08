@@ -688,6 +688,7 @@ function drawing(p){
 }
 function boltRangeText(p){
   if (!kn(p.bolt_min_in)) return "—";
+  if (p.slot_reach) return `${fmt(p.bolt_min_in)} – ${fmt(p.bolt_max_in)} (slots, center ${fmt(p.bolt_center_in)})`;
   if (!kn(p.bolt_max_in) ||Math.abs(p.bolt_max_in - p.bolt_min_in) < 0.0005) return fmt(p.bolt_min_in) + " fixed";
   return `${fmt(p.bolt_min_in)} – ${fmt(p.bolt_max_in)}`;
 }
@@ -929,7 +930,8 @@ function refCard(p){
     : `${isFlange(p) ? `<div><span class="label">Mount face to bearing center</span><b>${esc(fmt(p.face_to_center_in))}</b><em>${esc(sub(p.face_to_center_in))}</em></div>`
       : `<div><span class="label">Base to center</span><b>${esc(fmt(p.height_in))}</b><em>${esc(sub(p.height_in))}</em></div>`}
     <div><span class="label">Bolt centers min</span><b>${esc(fmt(p.bolt_min_in))}</b><em>${esc(sub(p.bolt_min_in))}</em></div>
-    <div><span class="label">Bolt centers max</span><b>${esc(fmt(p.bolt_max_in))}</b><em>${esc(sub(p.bolt_max_in))}</em></div>${isFlange(p) ? "" : `
+    <div><span class="label">Bolt centers max</span><b>${esc(fmt(p.bolt_max_in))}</b><em>${esc(sub(p.bolt_max_in))}</em></div>${p.slot_reach ? `
+    <div><span class="label">Slot reach</span><b style="font-size:14px">${p.slot_w_is_bolt ? `${esc(p.brand)} prints one bolt spacing, ${esc(fmt(p.bolt_center_in))}, the bolt hole length (${esc(fmt(p.slot_len_in))}) and the bolt size (${esc(fmt(p.slot_w_in))}). Min and max are how far that bolt can move in the hole.` : `${esc(p.brand)} prints one bolt spacing, ${esc(fmt(p.bolt_center_in))}, and the slot size (${esc(fmt(p.slot_w_in))} wide × ${esc(fmt(p.slot_len_in))} long). Min and max are how far a bolt can move in the slot.`}</b></div>` : ""}${isFlange(p) ? "" : `
     <div><span class="label">Bolt base</span><b style="font-size:14px">${esc(boltCount(p) ? boltCount(p) + "-bolt" + (!p.bolt_holes && seriesBolts(p) && !/bolt/i.test(p.series || "") ? " (from " + boltSrc(p) + ")" : "") : "Not on file")}</b></div>`}`}
     <div><span class="label">Series</span><b style="font-size:14px">${esc(p.series || "—")}</b></div>
     <div><span class="label">Bolt size</span><b style="font-size:14px">${esc(p.bolt_size || "—")}</b></div>
@@ -1293,8 +1295,19 @@ function expandSealVariants(){
     p.variants = L.map(x => ({part_number: p.part_number + x, role: "Fixed"})).concat(L.map(x => ({part_number: p.part_number + "E" + x, role: "Expansion"})));
   }
 }
+// Slotted pillow-block feet: a maker that prints one bolt spacing (J) plus the slot width and length lets the bolt
+// sit anywhere along the slot, so the holes reach J ± (slot length − slot width) / 2. Where only the hole length and the
+// bolt size are printed (slot_w_is_bolt), slot_w_in holds the bolt diameter: the bolt itself moves hole length − bolt.
+function applySlotReach(){
+  for (const p of parts){
+    if (p.slot_reach || !kn(p.slot_w_in) || !kn(p.slot_len_in) || !kn(p.bolt_min_in) || mountOf(p) !== "Pillow block") continue;
+    if (kn(p.bolt_max_in) && Math.abs(p.bolt_max_in - p.bolt_min_in) > 0.0005) continue;
+    const t = (p.slot_len_in - p.slot_w_in) / 2; if (!(t > 0)) continue;
+    p.bolt_center_in = p.bolt_min_in; p.bolt_min_in = +(p.bolt_center_in - t).toFixed(4); p.bolt_max_in = +(p.bolt_center_in + t).toFixed(4); p.slot_reach = true;
+  }
+}
 function renderAll(){
-  expandSealVariants();
+  expandSealVariants(); applySlotReach();
   document.querySelectorAll(".unitL").forEach(e => e.textContent = unitLabel());
   if ($("#tolText")) $("#tolText").textContent = units==="mm" ? `±${(TOL_H*MM).toFixed(2)} mm` : `±${TOL_H.toFixed(3)}″`;
   pnIndex = parts.map(p => ({pn: p.part_number, sub: p.brand}))
@@ -1425,7 +1438,7 @@ function startEdit(id){
   editingId = id; $("#addWrap").open = true; $("#addSummary").textContent = `Edit ${p.part_number}`; $("#fCancel").hidden = false;
   const v = x => !kn(x) || x <= 0 ? "" : units==="mm" ? +(x*MM).toFixed(2) : +x.toFixed(4);
   $("#fPn").value=p.part_number; $("#fBrand").value=p.brand; $("#fSeries").value=p.series||"";
-  $("#fBore").value=v(p.bore_in); $("#fH").value=v(p.height_in); $("#fJmin").value=v(p.bolt_min_in); $("#fJmax").value=v(p.bolt_max_in);
+  $("#fBore").value=v(p.bore_in); $("#fH").value=v(p.height_in); $("#fJmin").value=v(p.slot_reach ? p.bolt_center_in : p.bolt_min_in); $("#fJmax").value=v(p.slot_reach ? p.bolt_center_in : p.bolt_max_in);
   $("#fBolt").value=p.bolt_size||""; $("#fNotes").value=p.notes||""; $("#fLock").value=p.locking||""; $("#fMount").value=mountOf(p); $("#fFace").value=v(p.face_to_center_in); $("#fBw").value=v(p.bearing_width_in); $("#fHw").value=v(p.housing_width_in); $("#fType").value=p.bearing_type||"";
   $("#fSrcType").value = ["catalog","website"].includes(p.source_type) ? p.source_type : "other"; $("#fSrc").value = p.source_ref || "";
   $("#addWrap").scrollIntoView({block:"start"});
@@ -1459,7 +1472,7 @@ $("#addForm").addEventListener("submit", async e => {
   const prev = editingId ? parts.find(x => x.id === editingId) : null;
   if (prev && Array.isArray(prev.interchanges)) p.interchanges = prev.interchanges;
   if (prev) for (const k of ["variants", "primary_role", "fixed_label", "expansion_label", "stocked", "stock_pn"]) if (prev[k] != null) p[k] = prev[k];
-  if (prev) for (const k of ["pilot_dia_in", "bolt_holes"]) if (prev[k] != null) p[k] = prev[k];
+  if (prev) for (const k of ["pilot_dia_in", "bolt_holes", "slot_w_in", "slot_len_in", "slot_w_is_bolt", "seal_letters"]) if (prev[k] != null) p[k] = prev[k];
   $("#fSave").disabled = true;
   try {
     await db.collection("bearings").doc(id).set(p);
@@ -1588,7 +1601,10 @@ function cachePut(list){
     if (importRan || !canWrite) return; importRan = true;
     let data; try { const r = await fetch("pending_import.json", {cache: "no-cache"}); if (!r.ok) return; data = await r.json(); } catch(e){ return; }
     const have = new Set(parts.map(p => p.id));
-    const todo = Object.entries(data.docs || {}).filter(([id]) => !have.has(id));
+    // "replace": full documents to rewrite when the live part is missing the field named in replace_unless.
+    const byId = new Map(parts.map(p => [p.id, p]));
+    const todo = Object.entries(data.docs || {}).filter(([id]) => !have.has(id))
+      .concat(Object.entries(data.replace || {}).filter(([id]) => byId.has(id) && data.replace_unless && byId.get(id)[data.replace_unless] == null));
     if (!todo.length) return;
     let done = 0, fail = 0, i = 0;
     const note = () => toast(`Adding ${data.label || "parts"}: ${done} of ${todo.length}${fail ? `, ${fail} failed` : ""}`);
@@ -1651,5 +1667,6 @@ $("#newSearch").addEventListener("click", () => {
 });
 window.addEventListener("pageshow", e => { if (e.persisted) clearSearch(); });
 </script>
+
 
 </html>
